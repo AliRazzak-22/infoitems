@@ -7,8 +7,11 @@
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://*.firebasedatabase.app https://*.firebaseio.com; frame-src https://*.firebasedatabase.app https://*.firebaseio.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src https: wss: data: blob:; img-src 'self' data: blob: https:;">
 <title>تقرير مشتريات</title>
-<link rel="apple-touch-icon" href="logo.png">
-<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="apple-touch-icon" sizes="180x180" type="image/png" href="logo-180.png">
+<link rel="icon" sizes="180x180" type="image/webp" href="logo.webp">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="المشتريات">
@@ -162,10 +165,11 @@ main{position:fixed;inset:0;max-width:720px;margin:0 auto;padding:env(safe-area-
 <div id="sh"><div id="shc"></div></div>
   <div id="fv"><div class="fh"><button data-a="fvc">إغلاق ✕</button><span>اضغط مطولاً على الصورة لحفظها</span></div><div class="fb" id="fvb"></div></div>
 
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
+window.addEventListener('DOMContentLoaded',()=>{
 'use strict';
 firebase.initializeApp({
   apiKey:"AIzaSyCtz6MiAPW5I1BDNqJXMe-q8CgOrsEfC10",authDomain:"healingpath-51637.firebaseapp.com",
@@ -175,6 +179,7 @@ firebase.initializeApp({
 const db=firebase.database();
 const S={products:{},sales:{},purchases:{},suppliers:{},payments:{},bonuses:{},settings:null};
 let per=7,flt='all',qs='',qp='',bs='',bp='all',blim=25,lim_={r:15,s:40,p:15},stack=[],PM={},PN={},D={},BP={},NEED=[],PC={},POST=[],busy=0;
+const C={};let stockT=0,purT=0,bonT=0;
 
 /* أدوات */
 const $=s=>document.querySelector(s),arr=o=>Object.values(o||{}).filter(x=>x&&!x.deleted);
@@ -199,29 +204,41 @@ const sum=(o,n)=>{let t=0;for(let i=0;i<n;i++)t+=o.days[dk(Date.now()-i*864e5)]|
 const tq=o=>Object.values(o.days).reduce((a,x)=>a+x,0),
   fdk=o=>Object.keys(o.days).sort()[0],
   nds=o=>Object.values(o.days).filter(x=>x>0).length,
-  rt=o=>{const k=fdk(o);if(!k)return 0;const n=Math.max(1,Math.ceil((Date.now()-new Date(k+'T00:00:00').getTime())/864e5)||1);return tq(o)/n};
+  rt=o=>{const k=o._first??fdk(o);if(!k)return 0;const n=Math.max(1,Math.ceil((Date.now()-new Date(k+'T00:00:00').getTime())/864e5)||1);return(o._total??tq(o))/n};
 
-const lsd=o=>Object.keys(o.days).filter(k=>o.days[k]>0).sort().pop()||'1970-01-01',
-  rn=o=>{const a=Math.max(1,Math.ceil((Date.now()-new Date(fdk(o)+'T00:00:00').getTime())/864e5)),w=Math.min(60,a);return sum(o,w)/w*.6+rt(o)*.4},
+const lsd=o=>o._last??(Object.keys(o.days).filter(k=>o.days[k]>0).sort().pop()||'1970-01-01'),
+  rn=o=>{const a=Math.max(1,Math.ceil((Date.now()-new Date((o._first??fdk(o))+'T00:00:00').getTime())/864e5)),w=Math.min(60,a);return sum(o,w)/w*.6+rt(o)*.4},
   ign=()=>{try{return JSON.parse(localStorage.getItem('ign')||'[]')}catch(e){return[]}},
   setIgn=l=>{try{localStorage.setItem('ign',JSON.stringify(l))}catch(e){}},
   ns=(a,b)=>(a.ig||a.alt)-(b.ig||b.alt)||a.dl-b.dl;
 /* تجهيز البيانات */
 function prep(){
-  PM={};PN={};BP={};
-  Object.entries(S.products||{}).forEach(([k,p])=>{if(p&&!p.deleted){p._k=p.id||k;PM[p._k]=p;PN[p.brandName]=p}});
-  arr(S.bonuses).forEach(b=>{const k=b.purchaseId||'';const m=BP[k]||(BP[k]={t:0,i:{}});m.t=r2x(m.t+(+b.bonusQty||0));if(b.productId)m.i[b.productId]=r2x((m.i[b.productId]||0)+(+b.bonusQty||0))});
-  D={};
-  arr(S.sales).forEach(s=>{const sg=s.type==='return'?-1:1,d=s.date||dk(s.ts);
-    (s.items||[]).forEach(it=>{const p=prodOf(it),k=p?p._k:it.name;
-      const o=D[k]||(D[k]={k,name:p?p.brandName:it.name,p,days:{}});
-      o.days[d]=(o.days[d]||0)+sg*(+it.qtyBase||+it.qty||0)/(p?bf(p):1)})});
-      const IG=ign(),sk=p=>(p.scientificName+'|'+(p.dose||'')).toLowerCase(),SK={};
-  Object.values(PM).forEach(p=>{if(p.scientificName&&(+p.stockBase||0)>0)SK[sk(p)]=1});
-  NEED=Object.values(PM).map(p=>{const o=D[p._k];if(!o||nds(o)<3||Date.now()-new Date(lsd(o)+'T00:00:00').getTime()>45*864e5)return null;
-    const r=rn(o),s=stk(p);return{p,r,s,dl:s<=0?0:r>0?s/r:Infinity,ig:IG.includes(p._k),alt:s<=0&&!!p.scientificName&&!!SK[sk(p)]}})
-    .filter(x=>x&&(x.s<=0||x.dl<=10)).sort(ns);
+  const IG=ign(),IK=JSON.stringify(IG);
+  if(C.prepSales!==S.sales||C.prepProducts!==S.products||C.prepIgn!==IK){
+    C.prepSales=S.sales;C.prepProducts=S.products;C.prepIgn=IK;
+    PM={};PN={};
+    Object.entries(S.products||{}).forEach(([k,p])=>{if(p&&!p.deleted){p._k=p.id||k;PM[p._k]=p;PN[p.brandName]=p}});
+    D={};
+    arr(S.sales).forEach(s=>{const sg=s.type==='return'?-1:1,d=s.date||dk(s.ts);
+      (s.items||[]).forEach(it=>{const p=prodOf(it),k=p?p._k:it.name;
+        const o=D[k]||(D[k]={k,name:p?p.brandName:it.name,p,days:{}});
+        o.days[d]=(o.days[d]||0)+sg*(+it.qtyBase||+it.qty||0)/(p?bf(p):1)})});
+    Object.values(D).forEach(o=>{o._first=fdk(o);o._total=tq(o);o._last=lsd(o);o._active=nds(o)});
+    const sk=p=>(p.scientificName+'|'+(p.dose||'')).toLowerCase(),SK={};
+    Object.values(PM).forEach(p=>{if(p.scientificName&&(+p.stockBase||0)>0)SK[sk(p)]=1});
+    NEED=Object.values(PM).map(p=>{const o=D[p._k];if(!o||o._active<3||Date.now()-new Date(o._last+'T00:00:00').getTime()>45*864e5)return null;
+      const r=rn(o),s=stk(p);return{p,r,s,dl:s<=0?0:r>0?s/r:Infinity,ig:IG.includes(p._k),alt:s<=0&&!!p.scientificName&&!!SK[sk(p)]}})
+      .filter(x=>x&&(x.s<=0||x.dl<=10)).sort(ns);
+  }
+  if(C.bpBonuses!==S.bonuses){C.bpBonuses=S.bonuses;BP={};
+    arr(S.bonuses).forEach(b=>{const k=b.purchaseId||'';const m=BP[k]||(BP[k]={t:0,i:{}});m.t=r2x(m.t+(+b.bonusQty||0));if(b.productId)m.i[b.productId]=r2x((m.i[b.productId]||0)+(+b.bonusQty||0))})}
 }
+function stockIndex(){if(C.stock&&C.products===S.products)return C.stock;
+  const list=Object.values(PM).sort((a,b)=>String(a.brandName).localeCompare(String(b.brandName),'ar'));
+  const search=new Map(list.map(p=>[p,[p.brandName,p.scientificName,p.company,(p.barcodes||[]).join(' ')].join(' ').toLowerCase()]));
+  C.products=S.products;C.stock={list,search};return C.stock}
+function purchaseRows(){if(C.purchases===S.purchases)return C.purchaseList;
+  C.purchases=S.purchases;C.purchaseList=arr(S.purchases).sort((a,b)=>b.ts-a.ts);return C.purchaseList}
 
 /* رسوم */
 const COL=['#007aff','#34c759','#ff9500','#af52de','#ff2d55','#5ac8fa','#8e8e93'];
@@ -242,7 +259,7 @@ function rTop(){
   <div class="t"><div class="k">أصناف سُحبت اليوم</div><div class="x cg">${td}</div><div class="mu">صنف مختلف</div></div>`;
 }
 function rRep(){
-  if(LD.sales!==2){$('#rep').innerHTML='<div class="g skl"></div><div class="g skl" style="margin-top:12px"></div>';return}
+  if(LD.sales!==2){$('#rep').innerHTML='<div class="g skl"></div><div class="g skl" style="margin-top:12px"></div>';rNeed();return}
   const rows=Object.values(D).map(o=>({o,v:sum(o,per),r:rt(o)})).filter(x=>x.v>0).sort((a,b)=>b.v-a.v);
   const t6=rows.filter(x=>x.o.p&&stk(x.o.p)>0).slice(0,6).map(x=>({n:x.o.name,v:x.v})),tot=t6.reduce((a,x)=>a+x.v,0);
   const P=[[1,'اليوم'],[7,'7 أيام'],[30,'30 يوماً'],[90,'90 يوماً']];
@@ -257,15 +274,15 @@ function rRep(){
   rNeed();
 }
 function rNeed(){
+  if(LD.sales!==2){$('#need').innerHTML='<div class="g skl"></div>';return}
   $('#need').innerHTML=`<div class="mu" style="margin:0 4px 10px">أصناف تُباع بانتظام وأوشكت على النفاد · التغطية 30 يوماً · ✕ لتجاهل الصنف</div><div class="g">${NEED.slice(0,80).map(x=>{const sg=Math.ceil(x.r*30-x.s),c=x.dl<=3?'r':x.dl<=7?'o':'b',d=x.ig||x.alt;
     return `<div class="r nr${d?' dm':''}"><button class="nb" data-a="prod" data-id="${esc(x.p._k)}"><div class="b"><div class="n">${esc(x.p.brandName)}</div><div class="mu">الموجود ${f(x.s)} ${esc(un(x.p))} · ${x.r>0?'يكفي '+(x.dl<1?'أقل من يوم':f(Math.floor(x.dl))+' يوماً'):'بدون سحب'} · ${f(x.r)} يومياً</div></div>${x.ig?'<span class="pill p-b">متجاهَل</span>':x.alt?'<span class="pill p-g">يتوفر بديل</span>':sg>0?`<span class="pill p-${c}">اطلب ${f(sg)}</span>`:`<span class="pill p-${x.s<=0?'r':'o'}">${x.s<=0?'معدوم':'ناقص'}</span>`}</button><button class="xb" data-a="ig" data-id="${esc(x.p._k)}" aria-label="تجاهل">${x.ig?'↺':'✕'}</button></div>`}).join('')||'<div class="pad mu">لا نقوصات حالياً</div>'}</div>`;
 }
 function rStk(){
-  const q=qs.trim().toLowerCase();
-  let l=Object.values(PM);
+  const q=qs.trim().toLowerCase(),I=stockIndex();
+  let l=I.list;
   if(flt==='low')l=l.filter(p=>(+p.stockBase||0)<=lim()*bf(p));
-  if(q)l=l.filter(p=>[p.brandName,p.scientificName,p.company,(p.barcodes||[]).join(' ')].join(' ').toLowerCase().includes(q));
-  l.sort((a,b)=>String(a.brandName).localeCompare(String(b.brandName),'ar'));
+  if(q)l=l.filter(p=>I.search.get(p).includes(q));
   $('#stk').innerHTML=l.slice(0,lim_.s).map(p=>{const z=(+p.stockBase||0)<=0,lo=(+p.stockBase||0)<=lim()*bf(p);
     return `<button class="r" data-a="prod" data-id="${esc(p._k)}"><div class="b"><div class="n">${esc(p.brandName)}${p.dose?` <span class="mu">${esc(p.dose)}</span>`:''}</div><div class="mu">${esc(p.company||'')}</div></div><div class="v ${z?'cr':lo?'':''}" style="${lo&&!z?'color:var(--or)':''}">${f(stk(p))} <span class="mu">${esc(un(p))}</span></div></button>`}).join('')||'<div class="pad mu">لا نتائج</div>';
   if(l.length>lim_.s)$('#stk').insertAdjacentHTML('beforeend',`<button class="more" data-a="ms">عرض المزيد (${l.length-lim_.s})</button>`);
@@ -273,20 +290,28 @@ function rStk(){
 function purRow(p){const bo=puBon(p),pa=A(p.papers).length;
   return `<button class="r" data-a="inv" data-id="${esc(p.id)}"><div class="b"><div class="n">${esc(p.supplierName||'بدون مجهز')}</div><div class="mu">${dt(p.ts)} · قائمة ${esc(p.listNum??'—')} · ${A(p.items).length} مادة${bo?` · <span class="cg">بونص ${f(bo)}</span>`:''}${pa?` · ${pa} نسخة ورقية`:''}</div></div>${p.type==='return'?'<span class="pill p-r">استرجاع</span>':''}<span class="pill p-${p.pay==='credit'?'o':'g'}">${p.pay==='credit'?'آجل':'نقد'}</span><div class="v">${f(p.total)}</div></button>`}
 function rPur(){
+  if(LD.purchases!==2){$('#pur').innerHTML='<div class="g skl"></div><div class="g skl" style="margin-top:12px"></div>';return}
   const q=qp.trim().toLowerCase();
-  let l=arr(S.purchases).sort((a,b)=>b.ts-a.ts);
+  let l=purchaseRows();
   if(q)l=l.filter(p=>(p.supplierName||'').toLowerCase().includes(q)||String(p.listNum??'')===q||(p.items||[]).some(i=>(i.name||'').toLowerCase().includes(q)));
   $('#pur').innerHTML=l.slice(0,lim_.p).map(purRow).join('')||'<div class="pad mu">لا قوائم</div>';
   if(l.length>lim_.p)$('#pur').insertAdjacentHTML('beforeend',`<button class="more" data-a="mp">عرض المزيد</button>`);
 }
 function rSup(){
+  if(LD.suppliers!==2){$('#sup').innerHTML='<div class="g skl"></div><div class="g skl" style="margin-top:12px"></div>';return}
   $('#sup').innerHTML=arr(S.suppliers).sort((a,b)=>(+b.debt||0)-(+a.debt||0)).map(s=>`<button class="r" data-a="sup" data-id="${esc(s.id)}"><div class="b"><div class="n">${esc(s.name)}</div><div class="mu">${s.lastPurchase?'آخر شراء '+f(s.lastPurchase.amount)+' · '+dt(s.lastPurchase.ts):'لا مشتريات'}</div></div><div class="v ${(+s.debt||0)>0?'cr':'cg'}">${f(s.debt)}</div></button>`).join('')||'<div class="pad mu">لا مجهزين</div>';
 }
 
 /* ─────────── البونص: نفس حساب التطبيق الأم (حر/مبيع/مذاب/ربح) مبسَّط للعرض ─────────── */
 const r2x=v=>Math.round((+v||0)*100)/100;
 const gcdi=(a,b)=>b?gcdi(Math.abs(b),Math.abs(a)%Math.abs(b)):Math.abs(a)||1;
-const outB=(pid,ts)=>{let o=0;arr(S.sales).forEach(s=>{if(!(+s.ts>=ts))return;A(s.items).forEach(it=>{if((it.productId||'')!==pid)return;o+=(s.type==='return'?-1:1)*(+it.qtyBase||+it.qty||0)})});return Math.max(0,r2x(o))};
+function outIndex(){if(C.outSales===S.sales)return C.out;
+  const M=new Map;arr(S.sales).forEach(s=>{A(s.items).forEach(it=>{const pid=it.productId||'';if(!M.has(pid))M.set(pid,[]);M.get(pid).push({ts:+s.ts,q:(s.type==='return'?-1:1)*(+it.qtyBase||+it.qty||0)})})});
+  for(const L of M.values()){L.sort((a,b)=>a.ts-b.ts);let sum=0;for(let i=L.length-1;i>=0;i--){sum+=L[i].q;L[i].s=sum}}
+  C.outSales=S.sales;C.out=M;return M}
+const outB=(pid,ts)=>{const L=outIndex().get(pid)||[];let a=0,b=L.length;
+  while(a<b){const m=(a+b)>>1;if(L[m].ts<ts)a=m+1;else b=m}
+  return Math.max(0,r2x(L[a]?.s||0))};
 function bstat(b){const p=PM[b.productId],fac=p?bf(p):1;
   const bb=r2x(+b.bonusQtyBase||0),sb=p?r2x(+p.stockBase||0):0;
   const used=r2x(Math.max(0,Math.min(bb,outB(b.productId,+b.createdAt||0)-r2x(+b.stockAtCreation||0))));
@@ -298,13 +323,15 @@ function bstat(b){const p=PM[b.productId],fac=p?bf(p):1;
     val:r2x(bb*r2x(+b.buyPriceBase||0)),pct:+b.buyQty>0?Math.round((+b.bonusQty||0)/(+b.buyQty||1)*1000)/10:0,
     small:(U[0]&&U[0].name)||'قطعة',big:(U[U.length-1]&&U[U.length-1].name)||'وحدة',tt:r2x(bb/fac),
     closed:!!b.closedAt||(bb>0&&rem<=0)}}
+function bonusRows(){if(C.bonusSales===S.sales&&C.bonusProducts===S.products&&C.bonusData===S.bonuses)return C.bonusList;
+  C.bonusSales=S.sales;C.bonusProducts=S.products;C.bonusData=S.bonuses;
+  C.bonusList=arr(S.bonuses).map(bstat).sort((a,b)=>(b.b.createdAt||0)-(a.b.createdAt||0));return C.bonusList}
 function rBns(){const box=$('#bon');if(!box)return;
   if(LD.bonuses!==2){box.innerHTML='<div class="g skl"></div><div class="g skl" style="margin-top:12px"></div>';return}
   const q=bs.trim().toLowerCase();
-  let L=arr(S.bonuses).map(bstat);
+  let L=bonusRows();
   if(bp==='act')L=L.filter(x=>!x.closed);else if(bp==='end')L=L.filter(x=>x.closed);
   if(q)L=L.filter(x=>[x.b.productName,x.b.supplierName,x.b.note,String(x.b.listNum||''),x.p&&x.p.brandName||''].join(' ').toLowerCase().includes(q));
-  L.sort((a,b)=>(b.b.createdAt||0)-(a.b.createdAt||0));
   const T=k=>r2x(L.reduce((s,x)=>s+(+x[k]||0),0)),prev=L.length-L.filter(x=>!x.closed).length;
   const top=L.slice().sort((a,b)=>b.bb-a.bb).slice(0,5).map(x=>({n:x.b.productName,v:x.bb})),tot=r2x(top.reduce((s,x)=>s+x.v,0));
   const MO=Array.from({length:12},(_,i)=>{const d=new Date();d.setMonth(d.getMonth()-i,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')});
@@ -395,10 +422,11 @@ const busyMsg=()=>toast('هناك تجميع يعمل حالياً — انتظ�
 async function paperGet(id){const k=sid(id);if(!k)return null;if(PC[k])return PC[k];
   try{const v=(await db.ref('pos/scans/'+k).once('value')).val();if(v&&isImg(v.dataUrl)){PC[k]=v;return v}}catch(e){}
   return null}
-async function papersOf(pu){if(!pu)return[];const out=[];
-  for(const id of A(pu.papers)){const d=await paperGet(id);if(d)out.push(d)}
-  if(!out.length){const u=legacyImg(pu);if(u)out.push({dataUrl:u,listNum:pu.listNum,supplierName:pu.supplierName,createdAt:pu.ts})}
-  return out}
+async function papersOf(pu){if(!pu)return[];const ids=A(pu.papers),out=new Array(ids.length);let n=0;
+  await Promise.all(Array.from({length:Math.min(3,ids.length)},async()=>{while(n<ids.length){const i=n++;out[i]=await paperGet(ids[i])}}));
+  const found=out.filter(Boolean);
+  if(!found.length){const u=legacyImg(pu);if(u)found.push({dataUrl:u,listNum:pu.listNum,supplierName:pu.supplierName,createdAt:pu.ts})}
+  return found}
 function loadPapers(id){const box=$('#pw');if(!box)return;
   const pu=arr(S.purchases).find(x=>x.id===id);if(!pu)return;
   const n=A(pu.papers).length||(legacyImg(pu)?1:0);
@@ -409,7 +437,7 @@ async function viewPap(id){const pu=arr(S.purchases).find(x=>x.id===id);if(!pu)r
   b.innerHTML='<div class="fm"><div class="sp" style="margin:0 auto 14px"></div>جارٍ تحميل النسخة الورقية…</div>';
   const ps=await papersOf(pu);
   if(!fv.classList.contains('on'))return;
-  b.innerHTML=ps.length?ps.map(d=>`<img src="${esc(d.dataUrl)}" alt="النسخة الورقية">`).join(''):'<div class="fm">لا توجد نسخة ورقية لهذه القائمة</div>'}
+  b.innerHTML=ps.length?ps.map((d,i)=>`<img src="${esc(d.dataUrl)}" alt="النسخة الورقية" decoding="async" loading="${i?'lazy':'eager'}">`).join(''):'<div class="fm">لا توجد نسخة ورقية لهذه القائمة</div>'}
 const listsFor=(p,from,to)=>arr(S.purchases).filter(x=>x.type!=='return'&&A(x.items).some(i=>i.productId===p._k||prodOf(i)===p))
   .filter(x=>{const d=x.date||dk(x.ts);return(!from||d>=from)&&(!to||d<=to)}).sort((a,b)=>a.ts-b.ts);
 const l16=s=>{const a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i)&255;return a};
@@ -543,18 +571,18 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(!t
    else if(a==='papx')exportPap(id)
   else if(a==='vpap')viewPap(id)
   else if(a==='fvc'){$('#fv').classList.remove('on');$('#fvb').innerHTML=''}});
-$('#qs').oninput=e=>{qs=e.target.value;lim_.s=40;rStk()};
-$('#qp').oninput=e=>{qp=e.target.value;lim_.p=15;rPur()};
-$('#qb').oninput=e=>{bs=e.target.value;blim=25;rBns()};
+$('#qs').oninput=e=>{qs=e.target.value;lim_.s=40;clearTimeout(stockT);stockT=setTimeout(rStk,140)};
+$('#qp').oninput=e=>{qp=e.target.value;lim_.p=15;clearTimeout(purT);purT=setTimeout(rPur,140)};
+$('#qb').oninput=e=>{bs=e.target.value;blim=25;clearTimeout(bonT);bonT=setTimeout(rBns,140)};
 
   let lastTap=0;
 document.addEventListener('touchend',e=>{const n=Date.now();
   if(n-lastTap<300&&e.cancelable&&!e.target.closest('input,textarea'))e.preventDefault();
   lastTap=n},{passive:false});
 /* الاتصال الحي */
-const LD={},ERR=[];let CONN=0;
+const LD={},ERR=[],dirty=new Set;let CONN=0;
 const rsn=e=>{const m=String((e&&(e.code||e.message))||e||'');if(ERR.indexOf(m)<0)ERR.push(m);mark()};
-const ld=c=>{if(LD[c])return;LD[c]=1;db.ref('pos/'+c).on('value',s=>{S[c]=s.val()||{};LD[c]=2;mark()},rsn)};
+const ld=c=>{if(LD[c])return;LD[c]=1;db.ref('pos/'+c).on('value',s=>{S[c]=s.val()||{};LD[c]=2;mark(c)},rsn)};
 db.ref('.info/connected').on('value',s=>{CONN=s.val()===true?1:0});
 const TB=['st','su','nd','pu','bn','sk'],N=TB.length,VP=$('.vp'),TK=$('.trk'),TBN=$('.tb'),BT=[...TBN.querySelectorAll('button')],PGS=[...TK.children],IND=document.createElement('i');
 let cT='st',P=0,V=0,BZ=0,PD=0,tg=0,raf=0,hs=[],x0=0,y0=0,p0=0,lk=0,gb=0,W=1,cK=0;
@@ -566,7 +594,8 @@ function ap(x){P=x;const c=cl(x),k=Math.round(Math.min(Math.max(x,0),N-1));
   if(k!==cK){cK=k;BT.forEach((b,i)=>b.classList.toggle('on',i===k))}}
 function done(){BZ=0;if(PD){PD=0;all()}}
 function go(t){t=Math.max(0,Math.min(N-1,t));tg=t;cT=TB[t];cancelAnimationFrame(raf);BZ=1;
-  if(t===1||t===3){ld('purchases');ld('payments')}
+  if(t===1){ld('suppliers');ld('purchases');ld('payments')}
+  if(t===3){ld('purchases');ld('payments')}
   if(t===4){ld('bonuses');ld('purchases')}
   if(matchMedia('(prefers-reduced-motion:reduce)').matches){V=0;ap(t);return done()}
   const w=15,A=P-t,B=V+w*A,s0=performance.now();
@@ -595,15 +624,25 @@ function intro(){if(matchMedia('(prefers-reduced-motion:reduce)').matches||!Elem
   [...$('#rep').children].forEach((el,i)=>el.animate([{opacity:0,transform:'translateY(18px)'},{opacity:1,transform:'none'}],{duration:700,delay:i*70,easing:'cubic-bezier(.2,.8,.2,1)',fill:'backwards'}))}
 function rSks(){const L=Object.values(PM),z=L.filter(p=>(+p.stockBase||0)<=0).length,lo=L.filter(p=>(+p.stockBase||0)>0&&(+p.stockBase||0)<=lim()*bf(p)).length,ok=L.length-z-lo,n=L.length||1;
   $('#sks').innerHTML=`<div class="g pad"><div class="stb"><i style="width:${ok/n*100}%;background:var(--gr)"></i><i style="width:${lo/n*100}%;background:var(--or)"></i><i style="width:${z/n*100}%;background:var(--rd)"></i></div><div class="ch"><span class="cg">متوفر ${ok}</span><span style="color:var(--or)">ناقص ${lo}</span><span class="cr">معدوم ${z}</span></div></div><div style="height:12px"></div>`}
-function all(){if(BZ){PD=1;return}prep();rRep();rStk();rSks();rPur();rBns();rSup();if(stack.length)show(1);
+function all(){if(BZ){PD=1;return}
+  if(dirty.has('*')||!C.rendered){prep();rRep();rStk();rSks();rPur();rBns();rSup()}
+  else{
+    if(dirty.has('products')||dirty.has('sales')||dirty.has('bonuses'))prep();
+    if(dirty.has('products')||dirty.has('sales')||dirty.has('settings'))rRep();
+    if(dirty.has('products')||dirty.has('settings')){rStk();rSks()}
+    if(dirty.has('purchases')||dirty.has('bonuses')||dirty.has('products')||dirty.has('settings'))rPur();
+    if(dirty.has('bonuses')||dirty.has('sales')||dirty.has('products')||dirty.has('settings'))rBns();
+    if(dirty.has('suppliers')||dirty.has('purchases')||dirty.has('payments')||dirty.has('settings'))rSup();
+    if(stack.length)show(1);
+  }
+  C.rendered=1;dirty.clear();
   $('#dot').classList.add('on');$('#sy').textContent=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
   if(S.settings&&S.settings.pharmacyName)$('#ttl').textContent=S.settings.pharmacyName;
   if(first&&LD.products===2&&(LD.sales===2||FORCE)){first=false;document.body.classList.add('rd');intro();$('#ld').classList.add('fd');setTimeout(()=>{const l=$('#ld');if(l)l.remove()},1000)}}
-const mark=()=>{clearTimeout(tm);tm=setTimeout(all,150)};
+const mark=c=>{dirty.add(c||'*');clearTimeout(tm);tm=setTimeout(all,150)};
 function attach(){
   db.ref('pos/settings/app').on('value',s=>{S.settings=s.val();mark()});
-  ld('products');ld('suppliers');ld('sales');
-   setTimeout(()=>{ld('purchases');ld('payments');ld('bonuses')},2500);
+  ld('products');ld('sales');
 }
 const noData=()=>{const L=$('#ld');if(!L||LD.products===2)return;
   const why=ERR.length?ERR.join(' | '):(CONN?'الاتصال شغّال لكن pos/products فارغ في قاعدة البيانات':'لم يُفتح اتصال بقاعدة البيانات — سياسة CSP أو الشبكة تمنع النطاق');
@@ -611,6 +650,8 @@ const noData=()=>{const L=$('#ld');if(!L||LD.products===2)return;
 firebase.auth().onAuthStateChanged(u=>{if(u)attach()});
 firebase.auth().signInAnonymously().catch(e=>{$('#ld').innerHTML='<div style="padding:24px;text-align:center;color:var(--rd)">تعذر الاتصال: '+esc(e.message)+'</div>'});
 setTimeout(noData,12000);
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('./sw.js').catch(()=>{});
+});
 </script>
 </body>
 </html>
