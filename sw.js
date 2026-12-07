@@ -1,18 +1,16 @@
-const CACHE='infoitem-shell-v1';
+const CACHE='infoitem-shell-v2';
 const SHELL=['./','./index.html','./logo-180.png','./logo.webp'];
-const EXTERNAL=['https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js','https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js','https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap'];
-const isStatic=u=>(u.origin===self.location.origin&&u.pathname!=='/firebase-mock.js'&&u.pathname!=='/__seed.json')||
-  (u.origin==='https://www.gstatic.com'&&u.pathname.startsWith('/firebasejs/10.12.2/'))||
-  u.origin==='https://fonts.googleapis.com'||u.origin==='https://fonts.gstatic.com';
-self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>Promise.allSettled([...SHELL.map(u=>new Request(u,{cache:'reload'})),...EXTERNAL.map(u=>new Request(u))].map(r=>c.add(r)))).then(()=>self.skipWaiting())));
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
-self.addEventListener('fetch',e=>{
-  const req=e.request,u=new URL(req.url);
-  if(req.method!=='GET')return;
-  if(req.mode==='navigate'){e.respondWith(fetch(req).then(r=>{if(r.ok){const cp=r.clone();caches.open(CACHE).then(c=>c.put(req,cp))}return r}).catch(()=>caches.match(req).then(m=>m||caches.match('./index.html'))));return}
-  if(!isStatic(u))return;
-  e.respondWith(caches.match(req).then(m=>{
-    const fresh=fetch(req).then(r=>{if(r.ok||r.type==='opaque')caches.open(CACHE).then(c=>c.put(req,r.clone())).catch(()=>{});return r}).catch(()=>m);
-    return m||fresh;
-  }));
+const SDK=['https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js','https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js'];
+self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>Promise.allSettled([...SHELL,...SDK].map(url=>c.add(new Request(url,{cache:'reload'}))))).then(()=>self.skipWaiting())));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('infoitem-shell-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+self.addEventListener('fetch',event=>{
+  const request=event.request,url=new URL(request.url);
+  if(request.method!=='GET')return;
+  if(SDK.includes(url.href)){event.respondWith(caches.open(CACHE).then(async cache=>{const cached=await cache.match(request);if(cached)return cached;const response=await fetch(request);if(response.ok)await cache.put(request,response.clone());return response}));return}
+  const shell=SHELL.some(path=>new URL(path,self.registration.scope).pathname===url.pathname)&&url.origin===self.location.origin;
+  if(!shell&&!SDK.includes(url.href))return;
+  const key=request.mode==='navigate'?new URL('./index.html',self.registration.scope).href:request;
+  const update=caches.open(CACHE).then(async cache=>{const response=await fetch(request);if(response.ok)await cache.put(key,response.clone());return response});
+  event.waitUntil(update.then(()=>{},()=>{}));
+  event.respondWith(caches.match(key).then(cached=>cached||update));
 });
