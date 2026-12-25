@@ -1,4 +1,4 @@
-const CACHE='infoitem-shell-v2';
+const CACHE='infoitem-shell-v3';
 const SHELL=['./','./index.html','./logo-180.png','./logo.webp'];
 const SDK=['https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js','https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js','https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>Promise.allSettled([...SHELL,...SDK].map(url=>c.add(new Request(url,{cache:'reload'}))))).then(()=>self.skipWaiting())));

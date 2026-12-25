@@ -155,7 +155,7 @@ button:focus-visible{outline:2px solid var(--bl);outline-offset:-3px}#sh .hd{tou
   <section class="tab" data-t="sk">
     <h2>المخزن</h2>
     <div id="sks"></div>
-    <input class="srch" id="qs" placeholder="ابحث بالاسم أو الباركود أو الشركة" enterkeyhint="search">
+    <input class="srch" id="qs" placeholder="بحث ذكي: اسم، باركود، شركة، علمي — عربي أو إنجليزي" enterkeyhint="search">
     <div class="chips"><button data-a="flt" data-id="all" class="on">الكل</button><button data-a="flt" data-id="low">الناقص</button></div>
     <div class="g" id="stk"></div>
   </section>
@@ -244,11 +244,79 @@ async function prep(){
   if(C.bpBonuses!==S.bonuses){C.bpBonuses=S.bonuses;BP={};
     arr(S.bonuses).forEach(b=>{const k=b.purchaseId||'';const m=BP[k]||(BP[k]={t:0,i:{}});m.t=r2x(m.t+(+b.bonusQty||0));if(b.productId)m.i[b.productId]=r2x((m.i[b.productId]||0)+(+b.bonusQty||0))})}
 }
+/* ═══ البحث الذكي — نفس منطق التطبيق الأم: تطبيع عربي، اختصارات، أخطاء إملائية، قلب لوحة عربي/إنجليزي، باركود ═══ */
+const arNorm=s=>String(s==null?'':s).toLowerCase()
+  .replace(/[\u064B-\u065F\u0670\u0640]/g,'')
+  .replace(/[أإآٱ]/g,'ا').replace(/[ىيئی]/g,'ي').replace(/ؤ/g,'و').replace(/ة/g,'ه').replace(/ک/g,'ك')
+  .replace(/[\u0660-\u0669]/g,d=>d.charCodeAt(0)-0x660).replace(/[\u06F0-\u06F9]/g,d=>d.charCodeAt(0)-0x6F0)
+  .replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/\s+/g,' ').trim();
+const rawQ=q=>String(q||'').trim().toLowerCase()
+  .replace(/[\u0660-\u0669]/g,d=>d.charCodeAt(0)-0x660).replace(/[\u06F0-\u06F9]/g,d=>d.charCodeAt(0)-0x6F0);
+const stripAl=w=>w.length>3&&w.startsWith('ال')?w.slice(2):w;   /* الاسبرين = اسبرين = أسبرين */
+const arToks=s=>arNorm(s).split(' ').filter(Boolean).map(stripAl);
+function lev(a,b,max){if(a===b)return 0;if(Math.abs(a.length-b.length)>max)return max+1;
+  let p2=null,p1=Array.from({length:b.length+1},(_,i)=>i);
+  for(let i=1;i<=a.length;i++){const c=[i];
+    for(let j=1;j<=b.length;j++){let v=Math.min(p1[j]+1,c[j-1]+1,p1[j-1]+(a[i-1]===b[j-1]?0:1));
+      if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])v=Math.min(v,p2[j-2]+1);
+      c.push(v)}
+    p2=p1;p1=c}
+  return p1[b.length]}
+const isSub=(t,w)=>{let i=0;for(let j=0;j<w.length&&i<t.length;j++)if(w[j]===t[i])i++;return i===t.length};
+function tokScore(t,w,fuzzy){if(w===t)return 100;if(w.startsWith(t))return 80;if(t.length>=2&&w.includes(t))return 60;
+  if(!fuzzy||t.length<3||w.length<3)return 0;
+  const max=t.length<=5?1:2;let best=lev(t,w,max);
+  if(best>max&&w.length>t.length)best=Math.min(best,lev(t,w.slice(0,t.length),max),lev(t,w.slice(0,t.length+1),max));
+  if(best<=max)return 45-best*10;
+  const gap=w.length-t.length;
+  if(t.length>=4&&gap>=1&&gap<=2&&isSub(t,w))return 30;
+  return 0}
+const LAY_AR2EN={'ض':'q','ص':'w','ث':'e','ق':'r','ف':'t','غ':'y','ع':'u','ه':'i','خ':'o','ح':'p','ج':'[','د':']',
+  'ش':'a','س':'s','ي':'d','ب':'f','ل':'g','ا':'h','ت':'j','ن':'k','م':'l','ك':';','ط':"'",
+  'ئ':'z','ء':'x','ؤ':'c','ر':'v','ى':'n','ة':'m','و':',','ز':'.','ظ':'/','ذ':'`',
+  'أ':'h','إ':'h','آ':'h','ٱ':'h','ی':'d','ک':';'};
+const LAY_EN2AR={};for(const ar in LAY_AR2EN)if(!LAY_EN2AR[LAY_AR2EN[ar]])LAY_EN2AR[LAY_AR2EN[ar]]=ar;
+function layFlip(s){let out='',hits=0;
+  for(const ch of String(s==null?'':s)){const l=ch.toLowerCase();
+    if(LAY_AR2EN[l]!==undefined){out+=LAY_AR2EN[l];hits++}
+    else if(LAY_EN2AR[l]!==undefined){out+=LAY_EN2AR[l];hits++}
+    else out+=ch}
+  return hits?out:''}
+function qVariants(q){const list=[],src=[{text:String(q||''),lay:0}];
+  const fl=layFlip(q);if(fl)src.push({text:fl,lay:1});
+  const add=(text,lay,rev)=>{const t=arToks(text);if(!t.length)return;const sig=lay+'|'+rev+'|'+t.join(' ');
+    if(!list.some(v=>v.sig===sig))list.push({t,sig})};
+  for(const s of src){add(s.text,s.lay,0);
+    const toks=arNorm(s.text).split(' ').filter(Boolean);
+    if(!toks.some(t=>t.length>=3&&/\p{L}/u.test(t)))continue;
+    add(toks.map(t=>/^\d+$/.test(t)?t:[...t].reverse().join('')).join(' '),s.lay,1);
+    if(toks.length>1)add([...toks].reverse().join(' '),s.lay,1)}
+  return list}
+const SW=[['nameT',1],['sciT',.85],['otherT',.6]];
+const sIx=new WeakMap();
+function prodIx(p){const sig=[p.brandName,p.scientificName,p.dose,p.company,p.form].join('\u0001');
+  let c=sIx.get(p);if(c&&c.sig===sig)return c;
+  const nameT=arToks(p.brandName);
+  c={sig,nameT,sciT:arToks(p.scientificName),otherT:arToks([p.dose,p.company,p.form].join(' ')),full:nameT.join(' '),bc:A(p.barcodes).map(b=>String(b).toLowerCase())};
+  sIx.set(p,c);return c}
+function scoreP(p,qt,fuzzy){const ix=prodIx(p);let total=0;
+  for(const t of qt){let best=0;
+    for(const [k,wt] of SW)for(const w of ix[k]){const s=tokScore(t,w,fuzzy&&k!=='otherT')*wt;if(s>best)best=s}
+    if(!best)return 0;
+    total+=best}
+  const ph=qt.join(' ');
+  if(ix.full===ph)total+=140;else if(ix.full.startsWith(ph))total+=70;else if(ph.length>=3&&ix.full.includes(ph))total+=25;
+  return total}
+const bcHit=(p,raw)=>prodIx(p).bc.some(b=>b.includes(raw));
+function smartHit(p,q){const raw=rawQ(q);if(!raw)return true;
+  if(/^\d+$/.test(raw))return bcHit(p,raw);
+  for(const v of qVariants(q))if(scoreP(p,v.t,true)>0)return true;
+  return bcHit(p,raw)}
+/*__SMART_SEARCH_END__*/
 const nameOrder=new Intl.Collator('ar');
 function stockIndex(){if(C.stock&&C.products===PM)return C.stock;
   const list=Object.values(PM).sort((a,b)=>nameOrder.compare(String(a.brandName),String(b.brandName)));
-  const search=new Map(list.map(p=>[p,[p.brandName,p.scientificName,p.company,(p.barcodes||[]).join(' ')].join(' ').toLowerCase()]));
-  C.products=PM;C.stock={list,search};return C.stock}
+  C.products=PM;C.stock={list};return C.stock}
 function purchaseRows(){if(C.purchases===S.purchases)return C.purchaseList;
   C.purchases=S.purchases;C.purchaseList=arr(S.purchases).sort((a,b)=>b.ts-a.ts);return C.purchaseList}
 
@@ -300,10 +368,10 @@ function rNeed(){
     return `<div class="r nr${d?' dm':''}"><button class="nb" data-a="prod" data-id="${esc(x.p._k)}"><div class="b"><div class="n">${esc(x.p.brandName)}</div><div class="mu">الموجود ${f(x.s)} ${esc(un(x.p))} · ${x.r>0?'يكفي '+(x.dl<1?'أقل من يوم':f(Math.floor(x.dl))+' يوماً'):'بدون سحب'} · ${f(x.r)} يومياً</div></div>${x.ig?'<span class="pill p-b">متجاهَل</span>':x.alt?'<span class="pill p-g">يتوفر بديل</span>':sg>0?`<span class="pill p-${c}">اطلب ${f(sg)}</span>`:`<span class="pill p-${x.s<=0?'r':'o'}">${x.s<=0?'معدوم':'ناقص'}</span>`}</button><button class="xb" data-a="ig" data-id="${esc(x.p._k)}" aria-label="تجاهل">${x.ig?'↺':'✕'}</button></div>`},40)||'<div class="pad mu">لا نقوصات حالياً</div>'}</div>`;
 }
 function rStk(){
-  const q=qs.trim().toLowerCase(),I=stockIndex();
+  const q=qs.trim(),I=stockIndex();
   let l=I.list;
   if(flt==='low')l=l.filter(p=>(+p.stockBase||0)<=lim()*bf(p));
-  if(q)l=l.filter(p=>I.search.get(p).includes(q));
+  if(q)l=l.filter(p=>smartHit(p,q));
   $('#stk').innerHTML=paged('stock',l,p=>{const z=(+p.stockBase||0)<=0,lo=(+p.stockBase||0)<=lim()*bf(p);
     return `<button class="r" data-a="prod" data-id="${esc(p._k)}"><div class="b"><div class="n">${esc(p.brandName)}${p.dose?` <span class="mu">${esc(p.dose)}</span>`:''}</div><div class="mu">${esc(p.company||'')}</div></div><div class="v ${z?'cr':lo?'':''}" style="${lo&&!z?'color:var(--or)':''}">${f(stk(p))} <span class="mu">${esc(un(p))}</span></div></button>`},40,q+'|'+flt)||'<div class="pad mu">لا نتائج</div>';
 
@@ -421,14 +489,15 @@ const vSup=id=>()=>{const s=arr(S.suppliers).find(x=>x.id===id);if(!s)return hdr
   if(+s.openingDebt)E.push({ts:0,t:'دين افتتاحي',d:+s.openingDebt});
   arr(S.purchases).filter(p=>p.supplierId===id).forEach(p=>{const rt=p.type==='return';
     E.push({ts:p.ts,t:`قائمة ${p.listNum??'—'} · ${rt?'استرجاع':'شراء'}${p.pay==='credit'?'':' (نقد)'}`,d:p.pay==='credit'?(rt?-1:1)*(+p.total||0):0,a:+p.total||0,bal:p.debtAfter,id:p.id})});
-  arr(S.payments).filter(p=>p.supplierId===id&&p.kind==='payment').forEach(p=>E.push({ts:p.ts,t:'تسديد'+(p.discount?` + خصم ${f(p.discount)}`:''),d:-((+p.amount||0)+(+p.discount||0)),a:+p.amount||0,bal:p.debtAfter}));
+  arr(S.payments).filter(p=>p.supplierId===id&&p.kind==='payment').forEach(p=>{const np=A(p.papers).length;
+    E.push({ts:p.ts,t:'تسديد'+(p.discount?` + خصم ${f(p.discount)}`:''),d:-((+p.amount||0)+(+p.discount||0)),a:+p.amount||0,bal:p.debtAfter,payId:np?p.id:'',papers:np})});
   E.sort((a,b)=>a.ts-b.ts);let run=0;E.forEach(e=>{run=e.bal!=null?+e.bal:run+e.d;e.run=run});
   const R=E.slice().reverse();
   return hdr()+`<div style="font-size:26px;font-weight:700">${esc(s.name)}</div>
   <div style="margin:14px 0"><div class="mu">الدين الحالي</div><div class="big ${(+s.debt||0)>0?'cr':'cg'}">${f(s.debt)} <span style="font-size:18px" class="mu">${esc(cur())}</span></div></div>
   ${E.length>1?`<div class="g pad">${spark(E.map(e=>e.run))}<div class="ch"><span>الآن</span><span>تطور الدين</span></div></div>`:''}
   <h2 style="font-size:18px">كشف الحساب</h2>
-  <div class="g">${paged('statement',R,e=>{const el=e.id?'button':'div';return `<${el} class="r" ${e.id?`data-a="inv" data-id="${esc(e.id)}"`:''}><div class="b"><div class="n">${esc(e.t)}</div><div class="mu">${e.ts?dt(e.ts):'—'}${e.d?` · <span class="${e.d>0?'cr':'cg'}">${e.d>0?'زيادة':'نقصان'} ${f(Math.abs(e.d))}</span>`:e.a?` · ${f(e.a)}`:''}</div></div><div class="v">${f(e.run)}<div class="mu" style="font-size:11px;font-weight:400">الدين بعدها</div></div></${el}>`},40,id)||'<div class="pad mu">لا حركات</div>'}</div>`};
+  <div class="g">${paged('statement',R,e=>{const act=e.id?'inv':e.payId?'payv':'',el=act?'button':'div';return `<${el} class="r" ${act?`data-a="${act}" data-id="${esc(e.id||e.payId)}"`:''}><div class="b"><div class="n">${esc(e.t)}</div><div class="mu">${e.ts?dt(e.ts):'—'}${e.d?` · <span class="${e.d>0?'cr':'cg'}">${e.d>0?'زيادة':'نقصان'} ${f(Math.abs(e.d))}</span>`:e.a?` · ${f(e.a)}`:''}${e.papers?` · <span class="cg">📎 ${e.papers} نسخة ورقية — اضغط للعرض</span>`:''}</div></div><div class="v">${f(e.run)}<div class="mu" style="font-size:11px;font-weight:400">الدين بعدها</div></div></${el}>`},40,id)||'<div class="pad mu">لا حركات</div>'}</div>`};
 
 let sheetFocus=null,sheetClear=0;
 function show(keep){const fn=stack[stack.length-1],sh=$('#sh'),st=keep?sh.scrollTop:0;
@@ -461,6 +530,14 @@ async function viewPap(id){const pu=arr(S.purchases).find(x=>x.id===id);if(!pu)r
   const ps=await papersOf(pu);
   if(!fv.classList.contains('on'))return;
   b.innerHTML=ps.length?ps.map((d,i)=>`<img src="${esc(d.dataUrl)}" alt="النسخة الورقية" decoding="async" loading="${i?'lazy':'eager'}">`).join(''):'<div class="fm">لا توجد نسخة ورقية لهذه القائمة</div>'}
+async function viewPayPap(id){const pay=arr(S.payments).find(x=>x.id===id);if(!pay)return;
+  const fv=$('#fv'),b=$('#fvb');fv.classList.add('on');b.scrollTop=0;
+  b.innerHTML='<div class="fm"><div class="sp" style="margin:0 auto 14px"></div>جارٍ تحميل نسخة مستند التسديد…</div>';
+  const ps=(await Promise.all(A(pay.papers).map(paperGet))).filter(Boolean);
+  if(!ps.length){const u=legacyImg(pay);if(u)ps.push({dataUrl:u})}
+  if(!fv.classList.contains('on'))return;
+  const hd=`<div class="pad" style="text-align:center"><b>تسديد ${f(pay.amount)} ${esc(cur())}</b><div class="mu">${dt(pay.ts)}${pay.discount?` · خصم ${f(pay.discount)}`:''}${pay.note?' · '+esc(pay.note):''}</div></div>`;
+  b.innerHTML=hd+(ps.length?ps.map((d,i)=>`<img src="${esc(d.dataUrl)}" alt="نسخة مستند التسديد" decoding="async" loading="${i?'lazy':'eager'}">`).join(''):'<div class="fm">لا توجد نسخة ورقية لهذا التسديد</div>')}
 const listsFor=(p,from,to)=>arr(S.purchases).filter(x=>x.type!=='return'&&A(x.items).some(i=>i.productId===p._k||prodOf(i)===p))
   .filter(x=>{const d=x.date||dk(x.ts);return(!from||d>=from)&&(!to||d<=to)}).sort((a,b)=>a.ts-b.ts);
 const l16=s=>{const a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i)&255;return a};
@@ -575,7 +652,7 @@ async function exportPap(id){const p=PM[id];if(!p)return;
   
 /* الأحداث */
 document.addEventListener('click',e=>{if(performance.now()<suppressClickUntil)return;const t=e.target.closest('[data-a]');if(!t)return;const a=t.dataset.a,id=t.dataset.id;
-  if(a==='prod'||a==='inv'||a==='sup'){ld('purchases');ld('payments')}
+  if(a==='prod'||a==='inv'||a==='sup'||a==='payv'){ld('purchases');ld('payments')}
   if(a==='bon'||a==='pap'||a==='papx'||a==='shimg'||a==='shpdf'){ld('purchases');ld('bonuses')}
   if(a==='prod')push(vProd(id));else if(a==='inv')push(vInv(id));else if(a==='sup')push(vSup(id));
   else if(a==='bon')push(vBon(id));else if(a==='pap')push(vPap(id));
@@ -594,6 +671,7 @@ document.addEventListener('click',e=>{if(performance.now()<suppressClickUntil)re
   else if(a==='shpdf')invPdf(id)
    else if(a==='papx')exportPap(id)
   else if(a==='vpap')viewPap(id)
+  else if(a==='payv')viewPayPap(id)
   else if(a==='fvc'){$('#fv').classList.remove('on');$('#fvb').innerHTML=''}});
 $('#qs').oninput=e=>{qs=e.target.value;lim_.s=40;clearTimeout(stockT);stockT=setTimeout(rStk,140)};
 $('#qp').oninput=e=>{qp=e.target.value;lim_.p=15;clearTimeout(purT);purT=setTimeout(rPur,140)};
