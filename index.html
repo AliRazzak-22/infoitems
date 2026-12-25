@@ -45,6 +45,12 @@ h2{font-size:22px;font-weight:700;margin:34px 4px 10px}
 .seg button.on{background:var(--c);color:var(--tx);box-shadow:0 1px 4px #0002}
 body .seg{background:#7676801f}
 .srch{width:100%;background:#7676801f;border:0;border-radius:11px;padding:10px 14px;font:inherit;color:var(--tx);margin-bottom:10px;outline:none}
+.srchw{position:relative}
+.sugs{display:none;position:absolute;top:calc(100% + 2px);inset-inline:0;z-index:30;background:var(--c);border:.5px solid var(--ln);border-radius:16px;overflow:hidden auto;max-height:min(58vh,420px);box-shadow:0 14px 38px rgba(0,0,0,.22)}
+.sugs.show{display:block}
+.sugs .r+.r{border-top:.5px solid var(--ln)}
+.sugs .r:active{opacity:.55}
+.sgt{font-size:11px;color:var(--bl);margin-inline-start:6px;font-weight:500}
 .srch:focus{box-shadow:0 0 0 2px var(--bl)}
 .pad{padding:16px}
 .dn{width:140px;height:140px;flex:none}.dn text{fill:var(--tx);text-anchor:middle}
@@ -155,7 +161,10 @@ button:focus-visible{outline:2px solid var(--bl);outline-offset:-3px}#sh .hd{tou
   <section class="tab" data-t="sk">
     <h2>المخزن</h2>
     <div id="sks"></div>
-    <input class="srch" id="qs" placeholder="بحث ذكي: اسم، باركود، شركة، علمي — عربي أو إنجليزي" enterkeyhint="search">
+    <div class="srchw">
+      <input class="srch" id="qs" placeholder="اكتب اسماً أو باركوداً — اقتراحات فورية ذكية عربي/إنجليزي" enterkeyhint="search">
+      <div class="sugs" id="sugs"></div>
+    </div>
     <div class="chips"><button data-a="flt" data-id="all" class="on">الكل</button><button data-a="flt" data-id="low">الناقص</button></div>
     <div class="g" id="stk"></div>
   </section>
@@ -285,7 +294,7 @@ function layFlip(s){let out='',hits=0;
 function qVariants(q){const list=[],src=[{text:String(q||''),lay:0}];
   const fl=layFlip(q);if(fl)src.push({text:fl,lay:1});
   const add=(text,lay,rev)=>{const t=arToks(text);if(!t.length)return;const sig=lay+'|'+rev+'|'+t.join(' ');
-    if(!list.some(v=>v.sig===sig))list.push({t,sig})};
+    if(!list.some(v=>v.sig===sig))list.push({t,lay,rev,sig})};
   for(const s of src){add(s.text,s.lay,0);
     const toks=arNorm(s.text).split(' ').filter(Boolean);
     if(!toks.some(t=>t.length>=3&&/\p{L}/u.test(t)))continue;
@@ -308,10 +317,46 @@ function scoreP(p,qt,fuzzy){const ix=prodIx(p);let total=0;
   if(ix.full===ph)total+=140;else if(ix.full.startsWith(ph))total+=70;else if(ph.length>=3&&ix.full.includes(ph))total+=25;
   return total}
 const bcHit=(p,raw)=>prodIx(p).bc.some(b=>b.includes(raw));
-function smartHit(p,q){const raw=rawQ(q);if(!raw)return true;
-  if(/^\d+$/.test(raw))return bcHit(p,raw);
-  for(const v of qVariants(q))if(scoreP(p,v.t,true)>0)return true;
-  return bcHit(p,raw)}
+/* تغطية جزئية: كلمة مطابقة تُبقي الصنف مقترحاً وكلمة ناقصة تخصم ولا تُصفّر */
+function partScore(p,qt){const ix=prodIx(p);let total=0,matched=0;
+  for(const t of qt){let b=0;
+    for(const [k,wt] of SW)for(const w of ix[k]){const s=tokScore(t,w,k!=='otherT')*wt;if(s>b)b=s}
+    if(b){total+=b;matched++}}
+  if(!matched)return 0;
+  const ph=qt.join(' ');
+  if(ix.full===ph)total+=140;else if(ix.full.startsWith(ph))total+=70;else if(ph.length>=3&&ix.full.includes(ph))total+=25;
+  total-=(qt.length-matched)*45;
+  return total>0?total:0}
+/* شبكة الأمان الأخيرة: بادئة أي حقل أو جزء باركود — الاقتراحات لا تموت أبداً */
+function netScore(p,qt,raw){const ix=prodIx(p);
+  for(const t of qt){if(!t)continue;
+    if(ix.bc.some(b=>b.includes(raw)))return 6;
+    if(ix.nameT.some(w=>w.startsWith(t))||ix.sciT.some(w=>w.startsWith(t))||ix.otherT.some(w=>w.startsWith(t)))return 5;
+    if(t.length>=2&&ix.full.includes(t))return 4}
+  return 0}
+/* نفس ترتيب سلة البيع في النظام الأم: صارم ← مشابه ← جزئي ← بادئات، بأوزان القلب واللوحة */
+function rankStock(list,q){const raw=rawQ(q);if(!raw)return[];
+  if(/^\d+$/.test(raw))return list.filter(p=>bcHit(p,raw)).map(p=>({p,s:1000,lay:0,rev:0,fuzzy:0}));
+  const vars=qVariants(q);if(!vars.length)return[];
+  const best=new Map;
+  const feed=(arr,base,v,fz)=>arr.forEach(x=>{const w=v.lay?.84:v.rev?.92:1;const s=base+Math.round(x.s*w);
+    const cur=best.get(x.p.id);if(!cur||s>cur.s)best.set(x.p.id,{p:x.p,s,lay:v.lay,rev:v.rev,fuzzy:fz})});
+  const strictIds=new Set;
+  for(const v of vars){const st=[];
+    for(const p of list){const s=scoreP(p,v.t,false);if(s)st.push({p,s})}
+    st.forEach(x=>strictIds.add(x.p.id));
+    feed(st,v.lay?(v.rev?230:310):(v.rev?270:600),v,false)}
+  if(strictIds.size<4&&vars.some(v=>v.t.some(t=>t.length>=3)))
+    for(const v of vars){const fz=[];
+      for(const p of list){if(strictIds.has(p.id))continue;const s=scoreP(p,v.t,true);if(s)fz.push({p,s})}
+      feed(fz,v.lay?(v.rev?130:150):(v.rev?180:420),v,true)}
+  for(const v of vars){const pa=[];
+    for(const p of list){if(best.has(p.id))continue;const s=partScore(p,v.t);if(s)pa.push({p,s:Math.min(s,300)})}
+    feed(pa,v.lay?(v.rev?20:30):(v.rev?40:60),v,false)}
+  for(const v of vars){const nt=[];
+    for(const p of list){if(best.has(p.id))continue;const s=netScore(p,v.t,raw);if(s)nt.push({p,s})}
+    feed(nt,0,v,false)}
+  return [...best.values()].sort((a,b)=>b.s-a.s||nameOrder.compare(a.p.brandName,b.p.brandName))}
 /*__SMART_SEARCH_END__*/
 const nameOrder=new Intl.Collator('ar');
 function stockIndex(){if(C.stock&&C.products===PM)return C.stock;
@@ -367,14 +412,19 @@ function rNeed(){
   $('#need').innerHTML=`<div class="mu" style="margin:0 4px 10px">أصناف تُباع بانتظام وأوشكت على النفاد · التغطية 30 يوماً · ✕ لتجاهل الصنف</div><div class="g">${paged('needs',NEED,x=>{const sg=Math.ceil(x.r*30-x.s),c=x.dl<=3?'r':x.dl<=7?'o':'b',d=x.ig||x.alt;
     return `<div class="r nr${d?' dm':''}"><button class="nb" data-a="prod" data-id="${esc(x.p._k)}"><div class="b"><div class="n">${esc(x.p.brandName)}</div><div class="mu">الموجود ${f(x.s)} ${esc(un(x.p))} · ${x.r>0?'يكفي '+(x.dl<1?'أقل من يوم':f(Math.floor(x.dl))+' يوماً'):'بدون سحب'} · ${f(x.r)} يومياً</div></div>${x.ig?'<span class="pill p-b">متجاهَل</span>':x.alt?'<span class="pill p-g">يتوفر بديل</span>':sg>0?`<span class="pill p-${c}">اطلب ${f(sg)}</span>`:`<span class="pill p-${x.s<=0?'r':'o'}">${x.s<=0?'معدوم':'ناقص'}</span>`}</button><button class="xb" data-a="ig" data-id="${esc(x.p._k)}" aria-label="تجاهل">${x.ig?'↺':'✕'}</button></div>`},40)||'<div class="pad mu">لا نقوصات حالياً</div>'}</div>`;
 }
+function stkRow(p){const z=(+p.stockBase||0)<=0,lo=(+p.stockBase||0)<=lim()*bf(p);
+  return `<button class="r" data-a="prod" data-id="${esc(p._k)}"><div class="b"><div class="n">${esc(p.brandName)}${p.dose?` <span class="mu">${esc(p.dose)}</span>`:''}</div><div class="mu">${esc(p.company||'')}</div></div><div class="v ${z?'cr':lo?'':''}" style="${lo&&!z?'color:var(--or)':''}">${f(stk(p))} <span class="mu">${esc(un(p))}</span></div></button>`}
+function sugRow(x){const p=x.p;
+  return `<button class="r" data-a="prod" data-id="${esc(p._k)}"><div class="b"><div class="n">${esc(p.brandName)}${p.dose?` <span class="mu">${esc(p.dose)}</span>`:''}${x.lay||x.rev?'<span class="sgt">↔ كتابة معكوسة</span>':x.fuzzy?'<span class="sgt">✦ اقتراح ذكي</span>':''}</div><div class="mu">${esc(p.scientificName||'')}${p.scientificName&&p.company?' · ':''}${esc(p.company||'')}</div></div><div class="v">${f(stk(p))} <span class="mu">${esc(un(p))}</span></div></button>`}
 function rStk(){
-  const q=qs.trim(),I=stockIndex();
+  const q=qs.trim(),I=stockIndex(),sg=$('#sugs');
   let l=I.list;
   if(flt==='low')l=l.filter(p=>(+p.stockBase||0)<=lim()*bf(p));
-  if(q)l=l.filter(p=>smartHit(p,q));
-  $('#stk').innerHTML=paged('stock',l,p=>{const z=(+p.stockBase||0)<=0,lo=(+p.stockBase||0)<=lim()*bf(p);
-    return `<button class="r" data-a="prod" data-id="${esc(p._k)}"><div class="b"><div class="n">${esc(p.brandName)}${p.dose?` <span class="mu">${esc(p.dose)}</span>`:''}</div><div class="mu">${esc(p.company||'')}</div></div><div class="v ${z?'cr':lo?'':''}" style="${lo&&!z?'color:var(--or)':''}">${f(stk(p))} <span class="mu">${esc(un(p))}</span></div></button>`},40,q+'|'+flt)||'<div class="pad mu">لا نتائج</div>';
-
+  if(!q){if(sg){sg.innerHTML='';sg.classList.remove('show')}
+    $('#stk').innerHTML=paged('stock',l,stkRow,40,'|'+flt)||'<div class="pad mu">لا نتائج</div>';return}
+  const ranked=rankStock(l,q);
+  if(sg){sg.innerHTML=ranked.length?ranked.slice(0,8).map(sugRow).join(''):`<div class="pad mu">لا نتائج لـ «${esc(q)}» — جرّب اسماً جزئياً أو باركود</div>`;sg.classList.add('show')}
+  $('#stk').innerHTML=paged('stock',ranked.map(x=>x.p),stkRow,40,q+'|'+flt)||'<div class="pad mu">لا نتائج</div>';
 }
 function purRow(p){const bo=puBon(p),pa=A(p.papers).length;
   return `<button class="r" data-a="inv" data-id="${esc(p.id)}"><div class="b"><div class="n">${esc(p.supplierName||'بدون مجهز')}</div><div class="mu">${dt(p.ts)} · قائمة ${esc(p.listNum??'—')} · ${A(p.items).length} مادة${bo?` · <span class="cg">بونص ${f(bo)}</span>`:''}${pa?` · ${pa} نسخة ورقية`:''}</div></div>${p.type==='return'?'<span class="pill p-r">استرجاع</span>':''}<span class="pill p-${p.pay==='credit'?'o':'g'}">${p.pay==='credit'?'آجل':'نقد'}</span><div class="v">${f(p.total)}</div></button>`}
@@ -674,6 +724,9 @@ document.addEventListener('click',e=>{if(performance.now()<suppressClickUntil)re
   else if(a==='payv')viewPayPap(id)
   else if(a==='fvc'){$('#fv').classList.remove('on');$('#fvb').innerHTML=''}});
 $('#qs').oninput=e=>{qs=e.target.value;lim_.s=40;clearTimeout(stockT);stockT=setTimeout(rStk,140)};
+const hideSugs=()=>{const sg=$('#sugs');if(sg){sg.classList.remove('show');sg.innerHTML=''}};
+document.addEventListener('click',e=>{if(!e.target.closest('#qs,#sugs,.chips,#stk'))hideSugs()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hideSugs()});
 $('#qp').oninput=e=>{qp=e.target.value;lim_.p=15;clearTimeout(purT);purT=setTimeout(rPur,140)};
 $('#qb').oninput=e=>{bs=e.target.value;blim=25;clearTimeout(bonT);bonT=setTimeout(rBns,140)};
 
